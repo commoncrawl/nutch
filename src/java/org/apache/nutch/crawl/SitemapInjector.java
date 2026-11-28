@@ -115,7 +115,7 @@ import crawlercommons.sitemaps.extension.LinkAttributes;
  * management system).
  *
  * Fetching sitemaps is done by Nutch protocol plugins to make use of special
- * settings, e.g., HTTP proxy configurations.
+ * settings, e.g., IP address filters, HTTP proxy configurations.
  *
  * The behavior how entries in the CrawlDb are overwritten by injected entries
  * does not differ from {@link Injector}. However, it is possible to run
@@ -125,7 +125,7 @@ import crawlercommons.sitemaps.extension.LinkAttributes;
  * <li>Step 2: Inject URLs from the CrawlDb created in Step 1 into another
  * CrawlDb.</li>
  * </ol>
- * 
+ *
  * <h2>Specifics and Limitations</h2>
  *
  * SitemapInjector does <b>not</b> support:
@@ -136,7 +136,7 @@ import crawlercommons.sitemaps.extension.LinkAttributes;
  * much. But it should be made sure that the input list of sitemap URLs does not
  * contain multiple or many sitemaps from hosted on the same system.</li>
  * </ul>
- * 
+ *
  * The following features are implemented:
  * <ul>
  * <li>Respect robots.txt rules: do not access sitemaps disallowed per
@@ -154,7 +154,7 @@ import crawlercommons.sitemaps.extension.LinkAttributes;
  * {@link SitemapInjector.SitemapInjectMapper.SitemapProcessor#processSitemap(AbstractSiteMap, Set, int)}
  * for more details.</li>
  * </ul>
- * 
+ *
  */
 public class SitemapInjector extends Injector {
 
@@ -221,7 +221,7 @@ public class SitemapInjector extends Injector {
       /*
        * SiteMapParser to allow "cross submits" from different prefixes (up to
        * the last slash), cf. https://www.sitemaps.org/protocol.html#location.
-       * 
+       *
        * strict = true : do not allow cross submits. This would need to pass a
        * set of cross-submit allowed hosts beforehand which is not supported by
        * the sitemap parser. Done in SitemapInjector, see below.
@@ -298,6 +298,7 @@ public class SitemapInjector extends Injector {
           .setNameFormat("sitemapinj-%d").setDaemon(true).build());
     }
 
+    @Override
     public void map(Text key, Writable value, Context context)
         throws IOException, InterruptedException {
 
@@ -536,11 +537,11 @@ public class SitemapInjector extends Injector {
        * <li>max. number of URLs for this sitemap
        * (<code>db.injector.sitemap.max_urls</code>)</li>
        * </ul>
-       * 
+       *
        * Subsitemaps from a sitemap index are selected randomly but giving
        * precedence to sitemaps recently published or coming in front of the
        * list of subsitemaps.
-       * 
+       *
        * @param sitemap
        *          the sitemap to process
        * @param processedSitemaps
@@ -977,7 +978,9 @@ public class SitemapInjector extends Injector {
       }
 
       public void injectURL(URL u, float sitemapScore, int sitemapInterval,
-          long lastModified, AtomicLong crossSubmitsRejected, AtomicLong hostLimitRejected) throws IOException, InterruptedException {
+          long lastModified, AtomicLong crossSubmitsRejected, AtomicLong hostLimitRejected)
+          throws IOException, InterruptedException {
+
         String url = u.toString();
         if (url.length() > maxUrlLength) {
           LOG.warn(
@@ -986,7 +989,37 @@ public class SitemapInjector extends Injector {
           return;
         }
 
-        // for simplicity do host and domain checks before normalization
+        // filter and normalize
+        String urlNorm = filterNormalize(url);
+        if (urlNorm == null) {
+          // URL filtered or normalization failed
+          context
+              .getCounter(NutchMetrics.GROUP_SITEMAP_INJECTOR,
+                  NutchMetrics.SITEMAP_URLS_FROM_REJECTED_BY_URL_FILTERS)
+              .increment(1);
+          return;
+        }
+        if (!url.equals(urlNorm)) {
+          // URL has been normalized, need to update URL (string and URL object)
+          try {
+            u = new URL(urlNorm);
+          } catch (MalformedURLException e) {
+            // Should not happen for a properly normalized URL
+            LOG.warn("Skipping invalid URL after normalization {}:", url, e);
+            context
+              .getCounter(NutchMetrics.GROUP_SITEMAP_INJECTOR,
+                  NutchMetrics.SITEMAP_URLS_FROM_REJECTED_BY_URL_FILTERS)
+              .increment(1);
+            return;
+          }
+          url = urlNorm;
+        }
+
+        /*
+         * Do host and domain checks after URL normalization. This guarantees
+         * that the host name is in its canonical form, the same that is used in
+         * the cross-submit list - ASCII (Punycoded IDNs), no trailing dots.
+         */
         String host = u.getHost();
         if (injectedHosts.size() >= maxHosts && !injectedHosts.contains(host)) {
           hostLimitRejected.incrementAndGet();
@@ -1007,41 +1040,34 @@ public class SitemapInjector extends Injector {
             return;
           }
         }
+
+        // URL passed all verification steps
+        totalUrls++;
+        Text value = new Text(url);
+        CrawlDatum datum = new CrawlDatum(CrawlDatum.STATUS_INJECTED,
+            sitemapInterval, sitemapScore);
+        if (lastModified != -1) {
+          /*
+           * We cannot trust the last modified time in the sitemap without a
+           * plausibility check. Even then, this is only recommended for trusted
+           * sites.
+           */
+          // datum.setModifiedTime(lastModified);
+        }
+        datum.setFetchTime(curTime); // fetch scheduled now (inject time)
+
         try {
-          url = filterNormalize(url);
-        } catch (Exception e) {
-          LOG.warn("Skipping {}:", url, e);
-          url = null;
+          scfilters.injectedScore(value, datum);
+        } catch (ScoringFilterException e) {
+          LOG.warn(
+              "Cannot filter injected score for url {}, using default ({})",
+              url, e.getMessage());
         }
-        if (url == null) {
-          context
-              .getCounter(NutchMetrics.GROUP_SITEMAP_INJECTOR,
-                  NutchMetrics.SITEMAP_URLS_FROM_REJECTED_BY_URL_FILTERS)
-              .increment(1);
-        } else {
-          // URL passed normalizers and filters
-          totalUrls++;
-          Text value = new Text(url);
-          CrawlDatum datum = new CrawlDatum(CrawlDatum.STATUS_INJECTED,
-              sitemapInterval, sitemapScore);
-          if (lastModified != -1) {
-            // datum.setModifiedTime(lastModified);
-          }
-          datum.setFetchTime(curTime);
 
-          try {
-            scfilters.injectedScore(value, datum);
-          } catch (ScoringFilterException e) {
-            LOG.warn(
-                "Cannot filter injected score for url {}, using default ({})",
-                url, e.getMessage());
-          }
-
-          context.getCounter(NutchMetrics.GROUP_SITEMAP_INJECTOR,
-              NutchMetrics.SITEMAP_URLS_INJECTED).increment(1);
-          context.write(value, datum);
-          injectedHosts.add(host);
-        }
+        context.getCounter(NutchMetrics.GROUP_SITEMAP_INJECTOR,
+            NutchMetrics.SITEMAP_URLS_INJECTED).increment(1);
+        context.write(value, datum);
+        injectedHosts.add(host);
       }
     }
 
@@ -1090,6 +1116,7 @@ public class SitemapInjector extends Injector {
 
   }
 
+  @Override
   public void inject(Path crawlDb, Path urlDir, boolean overwrite,
       boolean update, boolean normalize, boolean filter,
       boolean filterNormalizeAll)
@@ -1175,13 +1202,14 @@ public class SitemapInjector extends Injector {
 
       for (Counter counter : sitemapJob.getCounters()
           .getGroup(NutchMetrics.GROUP_SITEMAP_INJECTOR)) {
-        LOG.info(String.format("SitemapInjector: %8d  %s", counter.getValue(),
+        LOG.info(String.format(Locale.ROOT,
+            "SitemapInjector: %8d  %s", counter.getValue(),
             counter.getName()));
       }
 
       stopWatch.suspend();
       LOG.info(
-          "SitemapInjector: finished fetching and processing sitemaps, elapsed: {}",
+          "SitemapInjector: finished fetching and processing sitemaps, elapsed: {} ms",
           stopWatch.getTime(TimeUnit.MILLISECONDS));
 
       if (runStepOneOnly) {
@@ -1251,6 +1279,7 @@ public class SitemapInjector extends Injector {
     usage();
   }
 
+  @Override
   public void usage() {
     System.err.println(
         "Usage: SitemapInjector [-D...] <crawldb> <url_dir> [-threads <n>] [-overwrite|-update] [-noFilter] [-noNormalize] [-filterNormalizeAll]\n");
@@ -1280,6 +1309,7 @@ public class SitemapInjector extends Injector {
     System.exit(res);
   }
 
+  @Override
   public int run(String[] args) throws Exception {
     if (args.length < 2) {
       usage();
