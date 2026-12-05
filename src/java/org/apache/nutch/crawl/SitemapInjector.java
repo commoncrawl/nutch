@@ -352,7 +352,7 @@ public class SitemapInjector extends Injector {
             }
           } else if (metaname.equals(SITEMAP_CROSS_SUBMITS)
               && checkCrossSubmits) {
-            for (String target : metavalue.split(",")) {
+            for (String target : metavalue.split("[,|]")) {
               crossSubmits.add(target);
             }
           } else {
