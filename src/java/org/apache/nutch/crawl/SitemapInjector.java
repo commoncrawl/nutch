@@ -353,7 +353,13 @@ public class SitemapInjector extends Injector {
           } else if (metaname.equals(SITEMAP_CROSS_SUBMITS)
               && checkCrossSubmits) {
             for (String target : metavalue.split("[,|]")) {
-              crossSubmits.add(target);
+              if (!target.isBlank()) {
+                crossSubmits.add(target);
+              }
+            }
+            if (!crossSubmits.isEmpty()) {
+              LOG.info("Setting cross-submits for sitemap {} = {}", url,
+                  crossSubmits);
             }
           } else {
             customMetadata.add(metaname, metavalue);
