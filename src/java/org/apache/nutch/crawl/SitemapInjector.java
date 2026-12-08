@@ -857,6 +857,10 @@ public class SitemapInjector extends Injector {
           incrementFailuresPerHost(hostName);
           return null;
         }
+        context
+            .getCounter(NutchMetrics.GROUP_SITEMAP_INJECTOR,
+                NutchMetrics.SITEMAP_BYTES_DOWNLOADED_TOTAL)
+            .increment(content.getContent().length);
         return content;
       }
 
