@@ -527,6 +527,12 @@ public final class NutchMetrics {
   /** Failed to fetch sitemap content, empty content. */
   public static final String SITEMAP_EMPTY_CONTENT_TOTAL = "sitemap_empty_content";
 
+  /**
+   * Total amount of sitemap content bytes, equivalent to
+   * {@link FETCHER_BYTES_DOWNLOADED_TOTAL}.
+   */
+  public static final String SITEMAP_BYTES_DOWNLOADED_TOTAL = "sitemap_content_bytes_total";
+
   /** Empty sitemap. */
   public static final String SITEMAP_EMPTY_TOTAL = "sitemap_empty";
 
