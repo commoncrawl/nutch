@@ -352,8 +352,14 @@ public class SitemapInjector extends Injector {
             }
           } else if (metaname.equals(SITEMAP_CROSS_SUBMITS)
               && checkCrossSubmits) {
-            for (String target : metavalue.split(",")) {
-              crossSubmits.add(target);
+            for (String target : metavalue.split("[,|]")) {
+              if (!target.isBlank()) {
+                crossSubmits.add(target);
+              }
+            }
+            if (!crossSubmits.isEmpty()) {
+              LOG.info("Setting cross-submits for sitemap {} = {}", url,
+                  crossSubmits);
             }
           } else {
             customMetadata.add(metaname, metavalue);
@@ -851,6 +857,10 @@ public class SitemapInjector extends Injector {
           incrementFailuresPerHost(hostName);
           return null;
         }
+        context
+            .getCounter(NutchMetrics.GROUP_SITEMAP_INJECTOR,
+                NutchMetrics.SITEMAP_BYTES_DOWNLOADED_TOTAL)
+            .increment(content.getContent().length);
         return content;
       }
 
